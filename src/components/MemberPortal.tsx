@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   FileCheck2,
+  Printer,
   XCircle,
 } from 'lucide-react';
 import type {
@@ -13,7 +14,11 @@ import type {
   PortalAcademicData,
   PortalUser,
 } from '../types/portal';
+import { AnnouncementsWidget } from './AnnouncementsWidget';
+import { BrandCrest } from './BrandCrest';
+import { MessagesSection } from './MessagesSection';
 import { TeacherWorkspace } from './TeacherWorkspace';
+import { TimetableSection } from './TimetableSection';
 import { parseJsonSafe } from '../utils/api';
 
 interface MemberPortalProps {
@@ -484,6 +489,23 @@ export function MemberPortal({
               ? `${academic.worksheets.length} worksheets`
               : 'Assignments',
           },
+          {
+            section: 'timetable',
+            title: 'Class Timetable',
+            description: 'View and manage weekly Monday–Friday subject schedules.',
+            meta: academic
+              ? `${academic.timetable?.length ?? 0} scheduled periods`
+              : 'Weekly schedule',
+          },
+          {
+            section: 'messages',
+            title: 'Messages',
+            description: 'Send and review direct feedback with students and staff.',
+            meta:
+              academic && (academic.unreadMessagesCount ?? 0) > 0
+                ? `${academic.unreadMessagesCount} unread`
+                : 'Direct inbox',
+          },
         ]
       : [
           {
@@ -518,37 +540,74 @@ export function MemberPortal({
               ? `${academic.worksheets.filter((w) => w.status === 'Pending').length} pending`
               : 'Assignments',
           },
+          {
+            section: 'timetable',
+            title: 'Class Timetable',
+            description: 'Check weekly subject schedules, times, and classrooms.',
+            meta: academic
+              ? `${academic.timetable?.length ?? 0} weekly periods`
+              : 'Weekly schedule',
+          },
+          {
+            section: 'messages',
+            title: 'Messages',
+            description: 'Read teacher feedback and send course questions.',
+            meta:
+              academic && (academic.unreadMessagesCount ?? 0) > 0
+                ? `${academic.unreadMessagesCount} unread`
+                : 'Direct inbox',
+          },
         ];
 
     return (
-      <div className="grid grid-cols-1 min-[851px]:grid-cols-2 gap-4">
-        {cards.map((card) => (
-          <button
-            key={card.section}
-            type="button"
-            onClick={() => onSelectSection(card.section)}
-            className="text-left min-h-[130px] border border-[#e4e7eb] rounded-[10px] p-5 bg-white hover:border-[#d6ad32] transition-colors cursor-pointer flex flex-col justify-between"
+      <div className="space-y-6">
+        {errorMessage && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-800"
           >
-            <div>
-              <h3 className="m-0 mb-2 text-[#152a46] text-[18px] font-bold">
-                {card.title}
-              </h3>
-              <p className="m-0 text-[#243044] text-[14px] leading-relaxed">
-                {card.description}
-              </p>
-            </div>
-            <div className="mt-4 text-[12px] text-[#7a8391] tabular-nums">
-              {card.meta}
-            </div>
-          </button>
-        ))}
+            <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 min-[851px]:grid-cols-2 gap-4">
+          {cards.map((card) => (
+            <button
+              key={card.section}
+              type="button"
+              onClick={() => onSelectSection(card.section)}
+              className="text-left min-h-[130px] border border-[#e4e7eb] rounded-[10px] p-5 bg-white hover:border-[#d6ad32] transition-colors cursor-pointer flex flex-col justify-between"
+            >
+              <div>
+                <h3 className="m-0 mb-2 text-[#152a46] text-[18px] font-bold">
+                  {card.title}
+                </h3>
+                <p className="m-0 text-[#243044] text-[14px] leading-relaxed">
+                  {card.description}
+                </p>
+              </div>
+              <div className="mt-4 text-[12px] text-[#7a8391] tabular-nums">
+                {card.meta}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <AnnouncementsWidget
+          token={token}
+          currentUser={currentUser}
+          announcements={academic?.announcements ?? []}
+          loading={loading && !academic}
+          onRefresh={loadPortalData}
+        />
       </div>
     );
   }
 
   return (
     <div>
-      <div className="mb-5 flex items-center justify-between gap-4">
+      <div className="no-print mb-5 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => {
@@ -576,6 +635,20 @@ export function MemberPortal({
         <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-8 text-center text-[#7a8391] text-[14px]">
           Loading portal records...
         </div>
+      ) : activeSection === 'timetable' ? (
+        <TimetableSection
+          token={token}
+          currentUser={currentUser}
+          timetable={academic.timetable ?? []}
+          roster={academic.roster}
+          onRefresh={loadPortalData}
+        />
+      ) : activeSection === 'messages' ? (
+        <MessagesSection
+          token={token}
+          currentUser={currentUser}
+          onUnreadUpdated={loadPortalData}
+        />
       ) : (currentUser.role === 'teacher' || currentUser.role === 'admin') &&
         (activeSection === 'grades' ||
           activeSection === 'attendance' ||
@@ -740,13 +813,55 @@ export function MemberPortal({
           )}
 
           {activeSection === 'report-card' && (
-            <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-6">
-              <div className="pb-5 mb-6 border-b border-[#edf0f3] flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="m-0 mb-1 font-serif-heritage text-[#152a46] text-[26px] font-medium">
-                    Academic Term Report
-                  </h2>
-                  <div className="text-[13px] text-[#7a8391]">
+            <div className="space-y-4">
+              <div className="no-print bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="text-[13px] text-[#7a8391]">
+                  Print or save a copy of your official Maria Rubatto Catholic School report card.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                  <span>Print report card</span>
+                </button>
+              </div>
+
+              <div className="print-report-sheet bg-white border border-[#e4e7eb] rounded-[10px] p-6 sm:p-8">
+                <div className="pb-5 mb-6 border-b-2 border-[#152a46] flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <BrandCrest sizeClassName="w-16 h-16" />
+                    <div>
+                      <div className="text-[11px] uppercase tracking-[0.08em] font-bold text-[#a87b10]">
+                        Maria Rubatto Catholic School
+                      </div>
+                      <h2 className="m-0 font-serif-heritage text-[#152a46] text-[24px] font-medium">
+                        Official Academic Term Report
+                      </h2>
+                      <div className="text-[12px] text-[#7a8391]">
+                        Faith, Knowledge, and Service
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <div className="text-[12px] uppercase text-[#7a8391] font-bold">
+                      Term Average
+                    </div>
+                    <div className="font-serif-heritage text-[28px] text-[#152a46] font-medium">
+                      {academic.reportSummary.gpa}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pb-5 mb-6 border-b border-[#edf0f3]">
+                  <div className="text-[11px] uppercase text-[#7a8391] mb-1">
+                    Student
+                  </div>
+                  <div className="font-serif-heritage text-[#152a46] text-[22px] font-medium">
+                    {currentUser.name}
+                  </div>
+                  <div className="mt-1 text-[13px] text-[#7a8391]">
                     <span>{academic.reportSummary.academicYear}</span>
                     <span className="mx-2" aria-hidden="true">&middot;</span>
                     <span>{academic.reportSummary.term}</span>
@@ -760,98 +875,131 @@ export function MemberPortal({
                     </span>
                   </div>
                 </div>
-                <div className="text-right tabular-nums">
-                  <div className="text-[12px] uppercase text-[#7a8391] font-bold">
-                    Term Average
-                  </div>
-                  <div className="font-serif-heritage text-[28px] text-[#152a46] font-medium">
-                    {academic.reportSummary.gpa}
-                  </div>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 min-[851px]:grid-cols-4 gap-6 pb-6 mb-6 border-b border-[#edf0f3]">
-                <div>
-                  <div className="text-[12px] uppercase text-[#7a8391] mb-1">
-                    Class Rank
+                <div className="grid grid-cols-1 sm:grid-cols-2 min-[851px]:grid-cols-4 gap-6 pb-6 mb-6 border-b border-[#edf0f3]">
+                  <div>
+                    <div className="text-[12px] uppercase text-[#7a8391] mb-1">
+                      Class Rank
+                    </div>
+                    <div className="text-[15px] font-bold text-[#a87b10] tabular-nums">
+                      {academic.reportSummary.classRank || 'Unranked'}
+                    </div>
                   </div>
-                  <div className="text-[15px] font-bold text-[#a87b10] tabular-nums">
-                    {academic.reportSummary.classRank || 'Unranked'}
+                  <div>
+                    <div className="text-[12px] uppercase text-[#7a8391] mb-1">
+                      Homeroom Adviser
+                    </div>
+                    <div className="text-[15px] font-bold text-[#152a46]">
+                      {academic.reportSummary.adviser}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[12px] uppercase text-[#7a8391] mb-1">
+                      Attendance Rate
+                    </div>
+                    <div className="text-[15px] font-bold text-[#152a46] tabular-nums">
+                      {academic.reportSummary.attendanceRate}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[12px] uppercase text-[#7a8391] mb-1">
+                      Conduct Evaluation
+                    </div>
+                    <div className="text-[15px] font-bold text-[#152a46]">
+                      {academic.reportSummary.conduct}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[12px] uppercase text-[#7a8391] mb-1">
-                    Homeroom Adviser
-                  </div>
-                  <div className="text-[15px] font-bold text-[#152a46]">
-                    {academic.reportSummary.adviser}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[12px] uppercase text-[#7a8391] mb-1">
-                    Attendance Rate
-                  </div>
-                  <div className="text-[15px] font-bold text-[#152a46] tabular-nums">
-                    {academic.reportSummary.attendanceRate}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[12px] uppercase text-[#7a8391] mb-1">
-                    Conduct Evaluation
-                  </div>
-                  <div className="text-[15px] font-bold text-[#152a46]">
-                    {academic.reportSummary.conduct}
-                  </div>
-                </div>
-              </div>
 
-              <div className="mb-6">
-                <div className="text-[12px] uppercase text-[#7a8391] mb-2">
-                  Adviser Remarks
+                <div className="mb-6">
+                  <div className="text-[12px] uppercase text-[#7a8391] mb-2">
+                    Adviser Remarks
+                  </div>
+                  <p className="m-0 text-[14px] text-[#243044] leading-relaxed">
+                    {academic.reportSummary.adviserNote}
+                  </p>
                 </div>
-                <p className="m-0 text-[14px] text-[#243044] leading-relaxed">
-                  {academic.reportSummary.adviserNote}
-                </p>
-              </div>
 
-              <div className="overflow-x-auto border border-[#edf0f3] rounded-lg">
-                <table className="w-full border-collapse">
-                  <thead>
-                    <tr className="bg-[#f7f8fa]">
-                      <th className="p-3 text-left text-[#7a8391] text-[12px] uppercase">
-                        Subject
-                      </th>
-                      <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
-                        Average
-                      </th>
-                      <th className="p-3 text-left text-[#7a8391] text-[12px] uppercase">
-                        Assessment Note
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {academic.grades.length === 0 ? (
-                      <tr className="border-t border-[#edf0f3]">
-                        <td
-                          colSpan={3}
-                          className="p-6 text-center text-[#7a8391] text-[13px]"
-                        >
-                          No subject grades recorded yet.
-                        </td>
+                <div className="overflow-x-auto border border-[#edf0f3] rounded-lg">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="bg-[#f7f8fa]">
+                        <th className="p-3 text-left text-[#7a8391] text-[12px] uppercase">
+                          Subject
+                        </th>
+                        <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                          Q1
+                        </th>
+                        <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                          Q2
+                        </th>
+                        <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                          Midterm
+                        </th>
+                        <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                          Average
+                        </th>
+                        <th className="p-3 text-left text-[#7a8391] text-[12px] uppercase">
+                          Assessment Note
+                        </th>
                       </tr>
-                    ) : (
-                      academic.grades.map((g) => (
-                        <tr key={g.id} className="border-t border-[#edf0f3]">
-                          <td className="p-3 font-medium text-[#152a46]">{g.subject}</td>
-                          <td className="p-3 text-right font-bold tabular-nums text-[#152a46]">
-                            {g.currentAverage.toFixed(1)}%
+                    </thead>
+                    <tbody>
+                      {academic.grades.length === 0 ? (
+                        <tr className="border-t border-[#edf0f3]">
+                          <td
+                            colSpan={6}
+                            className="p-6 text-center text-[#7a8391] text-[13px]"
+                          >
+                            No subject grades recorded yet.
                           </td>
-                          <td className="p-3 text-[#7a8391] text-[13px]">{g.remarks}</td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        academic.grades.map((g) => (
+                          <tr key={g.id} className="border-t border-[#edf0f3]">
+                            <td className="p-3 font-medium text-[#152a46]">{g.subject}</td>
+                            <td className="p-3 text-right tabular-nums text-[#243044]">
+                              {g.quarter1}
+                            </td>
+                            <td className="p-3 text-right tabular-nums text-[#243044]">
+                              {g.quarter2}
+                            </td>
+                            <td className="p-3 text-right tabular-nums text-[#243044]">
+                              {g.midterm}
+                            </td>
+                            <td className="p-3 text-right font-bold tabular-nums text-[#152a46]">
+                              {g.currentAverage.toFixed(1)}%
+                            </td>
+                            <td className="p-3 text-[#7a8391] text-[13px]">{g.remarks}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-10 pt-6 border-t border-[#edf0f3] grid grid-cols-1 sm:grid-cols-3 gap-8">
+                  <div className="pt-8">
+                    <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                      <div className="font-bold text-[#152a46]">
+                        {academic.reportSummary.adviser}
+                      </div>
+                      <div>Homeroom Adviser</div>
+                    </div>
+                  </div>
+                  <div className="pt-8">
+                    <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                      <div className="font-bold text-[#152a46]">School Principal</div>
+                      <div>Maria Rubatto Catholic School</div>
+                    </div>
+                  </div>
+                  <div className="pt-8">
+                    <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                      <div className="font-bold text-[#152a46]">Parent / Guardian</div>
+                      <div>Signature &amp; Date</div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}

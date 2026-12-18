@@ -5,6 +5,7 @@ import {
   Clock,
   FileCheck2,
   Plus,
+  Printer,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import type {
   PortalUser,
   StudentRosterEntry,
 } from '../types/portal';
+import { BrandCrest } from './BrandCrest';
 import { parseJsonSafe } from '../utils/api';
 
 interface TeacherWorkspaceProps {
@@ -73,6 +75,13 @@ export function TeacherWorkspace({
   const [savingAttendance, setSavingAttendance] = useState(false);
 
   // Grade add / edit modal state
+  const [gradeEntryMode, setGradeEntryMode] = useState<'single' | 'bulk'>('single');
+  const [bulkSubject, setBulkSubject] = useState('Mathematics');
+  const [bulkDrafts, setBulkDrafts] = useState<
+    Record<string, { quarter1: string; quarter2: string; midterm: string; remarks: string }>
+  >({});
+  const [savingBulkGrades, setSavingBulkGrades] = useState(false);
+
   const [gradeModalStudentId, setGradeModalStudentId] = useState<string | null>(null);
   const [editingGradeId, setEditingGradeId] = useState<string | null>(null);
   const [subjectName, setSubjectName] = useState('');
@@ -156,6 +165,44 @@ export function TeacherWorkspace({
     });
   }, [filteredRoster]);
 
+  const knownSubjects = useMemo(() => {
+    const subjects = new Set<string>();
+    for (const entry of roster) {
+      for (const g of entry.grades) {
+        if (g.subject.trim()) subjects.add(g.subject.trim());
+      }
+    }
+    if (subjects.size === 0) {
+      subjects.add('Mathematics');
+      subjects.add('English Literature');
+      subjects.add('Natural Sciences');
+      subjects.add('Religious Studies');
+    }
+    return Array.from(subjects).sort((a, b) => a.localeCompare(b));
+  }, [roster]);
+
+  useEffect(() => {
+    const targetSubject = bulkSubject.trim().toLowerCase();
+    const next: Record<
+      string,
+      { quarter1: string; quarter2: string; midterm: string; remarks: string }
+    > = {};
+    for (const entry of filteredRoster) {
+      const existing = targetSubject
+        ? entry.grades.find((g) => g.subject.trim().toLowerCase() === targetSubject)
+        : undefined;
+      next[entry.student.id] = existing
+        ? {
+            quarter1: String(existing.quarter1),
+            quarter2: String(existing.quarter2),
+            midterm: String(existing.midterm),
+            remarks: existing.remarks === 'Recorded' ? '' : existing.remarks,
+          }
+        : { quarter1: '', quarter2: '', midterm: '', remarks: '' };
+    }
+    setBulkDrafts(next);
+  }, [bulkSubject, filteredRoster]);
+
   useEffect(() => {
     setStatusMessage(null);
     setErrorMessage(null);
@@ -224,6 +271,106 @@ export function TeacherWorkspace({
       setErrorMessage(err instanceof Error ? err.message : 'Failed to save grade.');
     } finally {
       setSavingGrade(false);
+    }
+  }
+
+  async function handleSaveBulkGrades(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const subject = bulkSubject.trim();
+    if (!subject) {
+      setErrorMessage('Please enter a subject name before saving class grades.');
+      return;
+    }
+
+    const entries: {
+      studentId: string;
+      quarter1: number;
+      quarter2: number;
+      midterm: number;
+      remarks: string;
+    }[] = [];
+
+    for (const item of filteredRoster) {
+      const draft = bulkDrafts[item.student.id];
+      if (!draft) continue;
+      const hasAnyScore =
+        draft.quarter1.trim() !== '' ||
+        draft.quarter2.trim() !== '' ||
+        draft.midterm.trim() !== '';
+      if (!hasAnyScore) continue;
+
+      if (
+        draft.quarter1.trim() === '' ||
+        draft.quarter2.trim() === '' ||
+        draft.midterm.trim() === ''
+      ) {
+        setErrorMessage(
+          `Complete Q1, Q2, and Midterm scores for ${item.student.name} or leave all three blank to skip.`
+        );
+        return;
+      }
+
+      const quarter1 = Number(draft.quarter1);
+      const quarter2 = Number(draft.quarter2);
+      const mid = Number(draft.midterm);
+      if (
+        [quarter1, quarter2, mid].some(
+          (n) => !Number.isFinite(n) || n < 0 || n > 100
+        )
+      ) {
+        setErrorMessage(
+          `Scores for ${item.student.name} must be numbers between 0 and 100.`
+        );
+        return;
+      }
+
+      entries.push({
+        studentId: item.student.id,
+        quarter1,
+        quarter2,
+        midterm: mid,
+        remarks: draft.remarks.trim(),
+      });
+    }
+
+    if (entries.length === 0) {
+      setErrorMessage('Enter scores for at least one student before saving.');
+      return;
+    }
+
+    setSavingBulkGrades(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const response = await fetch('/api/teacher/grades/bulk', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          subject,
+          entries,
+        }),
+      });
+      const data = await parseJsonSafe<{ updatedCount?: number; error?: string }>(
+        response
+      );
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to save class grades.');
+      }
+      setStatusMessage(
+        `Saved ${subject} grades for ${data.updatedCount ?? entries.length} student${
+          entries.length === 1 ? '' : 's'
+        } and updated class rankings.`
+      );
+      await onRefresh();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to save class grades.'
+      );
+    } finally {
+      setSavingBulkGrades(false);
     }
   }
 
@@ -464,7 +611,7 @@ export function TeacherWorkspace({
   return (
     <div>
       {statusMessage && (
-        <div className="mb-4 flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-900">
+        <div className="no-print mb-4 flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-900">
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{statusMessage}</span>
         </div>
@@ -473,7 +620,7 @@ export function TeacherWorkspace({
       {errorMessage && (
         <div
           role="alert"
-          className="mb-4 flex items-center gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-800"
+          className="no-print mb-4 flex items-center gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-800"
         >
           <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{errorMessage}</span>
@@ -481,7 +628,7 @@ export function TeacherWorkspace({
       )}
 
       {classOptions.length > 1 && (
-        <div className="mb-5 flex flex-wrap items-center gap-2">
+        <div className="no-print mb-5 flex flex-wrap items-center gap-2">
           <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#e4e7eb] rounded-lg">
             <button
               type="button"
@@ -515,144 +662,375 @@ export function TeacherWorkspace({
       {/* TEACHER GRADES VIEW */}
       {section === 'grades' && (
         <div className="space-y-5">
-          <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label
-                htmlFor="teacherGradeStudentSelect"
-                className="text-[13px] font-bold text-[#152a46]"
-              >
-                Student
-              </label>
-              <select
-                id="teacherGradeStudentSelect"
-                value={selectedEntry?.student.id || ''}
-                onChange={(e) => setSelectedStudentId(e.target.value)}
-                className="h-[44px] min-w-[240px] border border-[#dce1e7] rounded-lg px-3.5 bg-white text-[#243044] text-[14px] outline-none focus:border-[#a87b10]"
-              >
-                {filteredRoster.map((entry) => (
-                  <option key={entry.student.id} value={entry.student.id}>
-                    {entry.student.name} ({entry.student.grade} · {entry.student.section})
-                  </option>
-                ))}
-              </select>
-              {selectedEntry && (
-                <span className="text-[13px] text-[#7a8391] tabular-nums">
-                  Average:{' '}
-                  <strong className="text-[#152a46]">
-                    {selectedEntry.average !== null
-                      ? `${selectedEntry.average.toFixed(1)}%`
-                      : '—'}
-                  </strong>
-                  <span className="mx-2" aria-hidden="true">&middot;</span>
-                  Rank:{' '}
-                  <strong className="text-[#152a46]">
-                    {selectedEntry.rank !== null
-                      ? `#${selectedEntry.rank} of ${selectedEntry.classSize}`
-                      : 'Unranked'}
-                  </strong>
-                </span>
-              )}
-            </div>
-
-            {selectedEntry && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#e4e7eb] rounded-lg">
               <button
                 type="button"
-                onClick={() => openAddGrade(selectedEntry.student.id)}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => setGradeEntryMode('single')}
+                className={`px-3.5 py-1.5 text-[13px] font-bold rounded-md border-0 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  gradeEntryMode === 'single'
+                    ? 'bg-[#152a46] text-white'
+                    : 'bg-transparent text-[#7a8391] hover:text-[#152a46]'
+                }`}
               >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Add subject grade</span>
+                Single student
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setGradeEntryMode('bulk')}
+                className={`px-3.5 py-1.5 text-[13px] font-bold rounded-md border-0 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  gradeEntryMode === 'bulk'
+                    ? 'bg-[#152a46] text-white'
+                    : 'bg-transparent text-[#7a8391] hover:text-[#152a46]'
+                }`}
+              >
+                Class spreadsheet
+              </button>
+            </div>
+            <div className="text-[12px] text-[#7a8391]">
+              {gradeEntryMode === 'bulk'
+                ? 'Enter Q1, Q2, and Midterm scores across your class in one pass.'
+                : 'Inspect and update all subjects for an individual student.'}
+            </div>
           </div>
 
-          {selectedEntry && (
-            <div className="overflow-x-auto bg-white border border-[#e4e7eb] rounded-[10px]">
-              <table className="w-full border-collapse">
-                <thead>
-                  <tr>
-                    <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Subject
-                    </th>
-                    <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Q1
-                    </th>
-                    <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Q2
-                    </th>
-                    <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Midterm
-                    </th>
-                    <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Average
-                    </th>
-                    <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Remarks
-                    </th>
-                    <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selectedEntry.grades.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="p-8 text-center text-[#7a8391] text-[14px]"
-                      >
-                        No grades recorded for {selectedEntry.student.name} yet. Click{' '}
-                        <strong>Add subject grade</strong> to enter scores.
-                      </td>
-                    </tr>
-                  ) : (
-                    selectedEntry.grades.map((grade) => (
-                      <tr key={grade.id} className="hover:bg-[#f7f8fa]/70">
-                        <td className="p-[14px] border-b border-[#edf0f3] font-bold text-[#152a46]">
-                          {grade.subject}
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
-                          {grade.quarter1}
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
-                          {grade.quarter2}
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
-                          {grade.midterm}
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3] text-right font-bold text-[#152a46] tabular-nums">
-                          {grade.currentAverage.toFixed(1)}%
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3] text-[#7a8391] text-[13px]">
-                          {grade.remarks}
-                        </td>
-                        <td className="p-[14px] border-b border-[#edf0f3]">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openEditGrade(selectedEntry.student.id, grade)}
-                              className="px-3 py-[7px] rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDeleteGrade(selectedEntry.student.id, grade.id)
-                              }
-                              aria-label={`Delete ${grade.subject} grade`}
-                              className="p-[7px] rounded-[7px] bg-white border border-[#dce1e7] text-[#7a8391] hover:text-red-700 hover:border-red-300 cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+          {gradeEntryMode === 'single' ? (
+            <>
+              <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    htmlFor="teacherGradeStudentSelect"
+                    className="text-[13px] font-bold text-[#152a46]"
+                  >
+                    Student
+                  </label>
+                  <select
+                    id="teacherGradeStudentSelect"
+                    value={selectedEntry?.student.id || ''}
+                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                    className="h-[44px] min-w-[240px] border border-[#dce1e7] rounded-lg px-3.5 bg-white text-[#243044] text-[14px] outline-none focus:border-[#a87b10]"
+                  >
+                    {filteredRoster.map((entry) => (
+                      <option key={entry.student.id} value={entry.student.id}>
+                        {entry.student.name} ({entry.student.grade} · {entry.student.section})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedEntry && (
+                    <span className="text-[13px] text-[#7a8391] tabular-nums">
+                      Average:{' '}
+                      <strong className="text-[#152a46]">
+                        {selectedEntry.average !== null
+                          ? `${selectedEntry.average.toFixed(1)}%`
+                          : '—'}
+                      </strong>
+                      <span className="mx-2" aria-hidden="true">&middot;</span>
+                      Rank:{' '}
+                      <strong className="text-[#152a46]">
+                        {selectedEntry.rank !== null
+                          ? `#${selectedEntry.rank} of ${selectedEntry.classSize}`
+                          : 'Unranked'}
+                      </strong>
+                    </span>
                   )}
-                </tbody>
-              </table>
-            </div>
+                </div>
+
+                {selectedEntry && (
+                  <button
+                    type="button"
+                    onClick={() => openAddGrade(selectedEntry.student.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Add subject grade</span>
+                  </button>
+                )}
+              </div>
+
+              {selectedEntry && (
+                <div className="overflow-x-auto bg-white border border-[#e4e7eb] rounded-[10px]">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Subject
+                        </th>
+                        <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Q1
+                        </th>
+                        <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Q2
+                        </th>
+                        <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Midterm
+                        </th>
+                        <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Average
+                        </th>
+                        <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Remarks
+                        </th>
+                        <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedEntry.grades.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="p-8 text-center text-[#7a8391] text-[14px]"
+                          >
+                            No grades recorded for {selectedEntry.student.name} yet. Click{' '}
+                            <strong>Add subject grade</strong> to enter scores.
+                          </td>
+                        </tr>
+                      ) : (
+                        selectedEntry.grades.map((grade) => (
+                          <tr key={grade.id} className="hover:bg-[#f7f8fa]/70">
+                            <td className="p-[14px] border-b border-[#edf0f3] font-bold text-[#152a46]">
+                              {grade.subject}
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
+                              {grade.quarter1}
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
+                              {grade.quarter2}
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3] text-right tabular-nums">
+                              {grade.midterm}
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3] text-right font-bold text-[#152a46] tabular-nums">
+                              {grade.currentAverage.toFixed(1)}%
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3] text-[#7a8391] text-[13px]">
+                              {grade.remarks}
+                            </td>
+                            <td className="p-[14px] border-b border-[#edf0f3]">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditGrade(selectedEntry.student.id, grade)}
+                                  className="px-3 py-[7px] rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteGrade(selectedEntry.student.id, grade.id)
+                                  }
+                                  aria-label={`Delete ${grade.subject} grade`}
+                                  className="p-[7px] rounded-[7px] bg-white border border-[#dce1e7] text-[#7a8391] hover:text-red-700 hover:border-red-300 cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <form
+              onSubmit={handleSaveBulkGrades}
+              className="bg-white border border-[#e4e7eb] rounded-[10px] overflow-hidden"
+            >
+              <div className="p-4 border-b border-[#edf0f3] flex flex-wrap items-end justify-between gap-4">
+                <div className="flex flex-wrap items-end gap-4">
+                  <div>
+                    <label
+                      htmlFor="bulkGradeSubjectInput"
+                      className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
+                    >
+                      Subject
+                    </label>
+                    <input
+                      id="bulkGradeSubjectInput"
+                      type="text"
+                      list="bulkSubjectSuggestions"
+                      value={bulkSubject}
+                      onChange={(e) => setBulkSubject(e.target.value)}
+                      placeholder="e.g. Mathematics"
+                      maxLength={80}
+                      required
+                      className="h-[44px] min-w-[240px] border border-[#dce1e7] rounded-lg px-3.5 bg-white text-[#243044] text-[14px] outline-none focus:border-[#a87b10]"
+                    />
+                    <datalist id="bulkSubjectSuggestions">
+                      {knownSubjects.map((sub) => (
+                        <option key={sub} value={sub} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="text-[12px] text-[#7a8391] pb-2.5">
+                    Showing {filteredRoster.length} student
+                    {filteredRoster.length === 1 ? '' : 's'} · Existing scores for this subject load automatically
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingBulkGrades || filteredRoster.length === 0}
+                  className="px-4 py-2.5 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[13px] font-bold cursor-pointer disabled:opacity-70 whitespace-nowrap shrink-0"
+                >
+                  {savingBulkGrades ? 'Saving grades...' : 'Save all grades'}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr>
+                      <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Student
+                      </th>
+                      <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Class
+                      </th>
+                      <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Q1
+                      </th>
+                      <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Q2
+                      </th>
+                      <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Midterm
+                      </th>
+                      <th className="p-[14px] text-right border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Average
+                      </th>
+                      <th className="p-[14px] text-left border-b border-[#edf0f3] text-[#7a8391] text-[12px] uppercase">
+                        Remarks
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRoster.map((entry) => {
+                      const draft = bulkDrafts[entry.student.id] ?? {
+                        quarter1: '',
+                        quarter2: '',
+                        midterm: '',
+                        remarks: '',
+                      };
+                      const n1 = Number(draft.quarter1);
+                      const n2 = Number(draft.quarter2);
+                      const nMid = Number(draft.midterm);
+                      const hasCompleteRow =
+                        draft.quarter1.trim() !== '' &&
+                        draft.quarter2.trim() !== '' &&
+                        draft.midterm.trim() !== '' &&
+                        Number.isFinite(n1) &&
+                        Number.isFinite(n2) &&
+                        Number.isFinite(nMid);
+                      const liveAverage = hasCompleteRow
+                        ? ((n1 + n2 + nMid) / 3).toFixed(1)
+                        : null;
+
+                      return (
+                        <tr key={entry.student.id} className="hover:bg-[#f7f8fa]/70">
+                          <td className="p-[12px] border-b border-[#edf0f3] font-bold text-[#152a46] whitespace-nowrap">
+                            {entry.student.name}
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3] text-[13px] text-[#7a8391] whitespace-nowrap">
+                            {entry.student.grade} &middot; {entry.student.section}
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3] text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.1"
+                              aria-label={`Q1 score for ${entry.student.name}`}
+                              value={draft.quarter1}
+                              onChange={(e) =>
+                                setBulkDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.student.id]: {
+                                    ...draft,
+                                    quarter1: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="—"
+                              className="w-[82px] h-[38px] border border-[#dce1e7] rounded-md px-2.5 text-right text-[13px] tabular-nums bg-white"
+                            />
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3] text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.1"
+                              aria-label={`Q2 score for ${entry.student.name}`}
+                              value={draft.quarter2}
+                              onChange={(e) =>
+                                setBulkDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.student.id]: {
+                                    ...draft,
+                                    quarter2: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="—"
+                              className="w-[82px] h-[38px] border border-[#dce1e7] rounded-md px-2.5 text-right text-[13px] tabular-nums bg-white"
+                            />
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3] text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.1"
+                              aria-label={`Midterm score for ${entry.student.name}`}
+                              value={draft.midterm}
+                              onChange={(e) =>
+                                setBulkDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.student.id]: {
+                                    ...draft,
+                                    midterm: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="—"
+                              className="w-[82px] h-[38px] border border-[#dce1e7] rounded-md px-2.5 text-right text-[13px] tabular-nums bg-white"
+                            />
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3] text-right font-bold tabular-nums text-[#152a46]">
+                            {liveAverage ? `${liveAverage}%` : '—'}
+                          </td>
+                          <td className="p-[12px] border-b border-[#edf0f3]">
+                            <input
+                              type="text"
+                              aria-label={`Remarks for ${entry.student.name}`}
+                              value={draft.remarks}
+                              onChange={(e) =>
+                                setBulkDrafts((prev) => ({
+                                  ...prev,
+                                  [entry.student.id]: {
+                                    ...draft,
+                                    remarks: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Optional note"
+                              maxLength={120}
+                              className="w-full min-w-[150px] h-[38px] border border-[#dce1e7] rounded-md px-2.5 text-[13px] bg-white"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </form>
           )}
         </div>
       )}
@@ -987,7 +1365,7 @@ export function TeacherWorkspace({
       {/* TEACHER REPORT CARD PREVIEW */}
       {section === 'report-card' && selectedEntry && (
         <div className="space-y-5">
-          <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="no-print bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <label
                 htmlFor="teacherReportStudentSelect"
@@ -1008,25 +1386,39 @@ export function TeacherWorkspace({
                 ))}
               </select>
             </div>
-            <button
-              type="button"
-              onClick={() => openEvalModal(selectedEntry)}
-              className="px-3.5 py-2 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Update conduct &amp; remarks
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => openEvalModal(selectedEntry)}
+                className="px-3.5 py-2 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Update conduct &amp; remarks
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[13px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                <span>Print report card</span>
+              </button>
+            </div>
           </div>
 
-          <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-6">
-            <div className="pb-5 mb-6 border-b border-[#edf0f3] flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h2 className="m-0 mb-1 font-serif-heritage text-[#152a46] text-[26px] font-medium">
-                  {selectedEntry.student.name}
-                </h2>
-                <div className="text-[13px] text-[#7a8391]">
-                  <span>{selectedEntry.student.grade} · Section {selectedEntry.student.section}</span>
-                  <span className="mx-2" aria-hidden="true">&middot;</span>
-                  <span>Adviser: {currentUser.name}</span>
+          <div className="print-report-sheet bg-white border border-[#e4e7eb] rounded-[10px] p-6 sm:p-8">
+            <div className="pb-5 mb-6 border-b-2 border-[#152a46] flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <BrandCrest sizeClassName="w-16 h-16" />
+                <div>
+                  <div className="text-[11px] uppercase tracking-[0.08em] font-bold text-[#a87b10]">
+                    Maria Rubatto Catholic School
+                  </div>
+                  <h2 className="m-0 font-serif-heritage text-[#152a46] text-[24px] font-medium">
+                    Official Academic Term Report
+                  </h2>
+                  <div className="text-[12px] text-[#7a8391]">
+                    Faith, Knowledge, and Service
+                  </div>
                 </div>
               </div>
               <div className="text-right tabular-nums">
@@ -1037,12 +1429,26 @@ export function TeacherWorkspace({
                   {selectedEntry.average !== null
                     ? `${selectedEntry.average.toFixed(1)}%`
                     : '—'}{' '}
-                  <span className="text-[18px] text-[#a87b10]">
+                  <span className="text-[16px] text-[#a87b10]">
                     {selectedEntry.rank !== null
                       ? `(Rank #${selectedEntry.rank} of ${selectedEntry.classSize})`
                       : '(Unranked)'}
                   </span>
                 </div>
+              </div>
+            </div>
+
+            <div className="pb-5 mb-6 border-b border-[#edf0f3]">
+              <div className="text-[11px] uppercase text-[#7a8391] mb-1">
+                Student
+              </div>
+              <div className="font-serif-heritage text-[#152a46] text-[22px] font-medium">
+                {selectedEntry.student.name}
+              </div>
+              <div className="mt-1 text-[13px] text-[#7a8391]">
+                <span>{selectedEntry.student.grade} · Section {selectedEntry.student.section}</span>
+                <span className="mx-2" aria-hidden="true">&middot;</span>
+                <span>Adviser: {currentUser.name}</span>
               </div>
             </div>
 
@@ -1092,6 +1498,15 @@ export function TeacherWorkspace({
                       Subject
                     </th>
                     <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                      Q1
+                    </th>
+                    <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                      Q2
+                    </th>
+                    <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
+                      Midterm
+                    </th>
+                    <th className="p-3 text-right text-[#7a8391] text-[12px] uppercase">
                       Average
                     </th>
                     <th className="p-3 text-left text-[#7a8391] text-[12px] uppercase">
@@ -1102,7 +1517,7 @@ export function TeacherWorkspace({
                 <tbody>
                   {selectedEntry.grades.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="p-6 text-center text-[#7a8391] text-[13px]">
+                      <td colSpan={6} className="p-6 text-center text-[#7a8391] text-[13px]">
                         No subject grades recorded yet.
                       </td>
                     </tr>
@@ -1110,6 +1525,15 @@ export function TeacherWorkspace({
                     selectedEntry.grades.map((g) => (
                       <tr key={g.id} className="border-t border-[#edf0f3]">
                         <td className="p-3 font-medium text-[#152a46]">{g.subject}</td>
+                        <td className="p-3 text-right tabular-nums text-[#243044]">
+                          {g.quarter1}
+                        </td>
+                        <td className="p-3 text-right tabular-nums text-[#243044]">
+                          {g.quarter2}
+                        </td>
+                        <td className="p-3 text-right tabular-nums text-[#243044]">
+                          {g.midterm}
+                        </td>
                         <td className="p-3 text-right font-bold tabular-nums text-[#152a46]">
                           {g.currentAverage.toFixed(1)}%
                         </td>
@@ -1119,6 +1543,27 @@ export function TeacherWorkspace({
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="mt-10 pt-6 border-t border-[#edf0f3] grid grid-cols-1 sm:grid-cols-3 gap-8">
+              <div className="pt-8">
+                <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                  <div className="font-bold text-[#152a46]">{currentUser.name}</div>
+                  <div>Homeroom Adviser</div>
+                </div>
+              </div>
+              <div className="pt-8">
+                <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                  <div className="font-bold text-[#152a46]">School Principal</div>
+                  <div>Maria Rubatto Catholic School</div>
+                </div>
+              </div>
+              <div className="pt-8">
+                <div className="border-t border-[#243044]/40 pt-2 text-[12px] text-[#7a8391]">
+                  <div className="font-bold text-[#152a46]">Parent / Guardian</div>
+                  <div>Signature &amp; Date</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -13,6 +13,8 @@ const MEMBER_NAV_ITEMS: { id: MemberSection; label: string }[] = [
   { id: 'rank', label: 'Class Rank' },
   { id: 'report-card', label: 'Report Card' },
   { id: 'worksheets', label: 'Online Worksheets' },
+  { id: 'timetable', label: 'Timetable' },
+  { id: 'messages', label: 'Messages' },
   { id: 'profile', label: 'Profile Settings' },
 ];
 
@@ -23,6 +25,8 @@ export default function App() {
   const [adminManagedBySecret, setAdminManagedBySecret] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [activeSection, setActiveSection] = useState<MemberSection>('dashboard');
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const checkSession = useCallback(async (activeToken: string | null) => {
     try {
@@ -75,19 +79,25 @@ export default function App() {
   }
 
   async function handleLogout() {
-    if (token) {
-      try {
-        await fetch('/api/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {
-        // Proceed with local session clear
+    setLoggingOut(true);
+    try {
+      if (token) {
+        try {
+          await fetch('/api/logout', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        } catch {
+          // Proceed with local session clear
+        }
       }
+      setToken(null);
+      setCurrentUser(null);
+      setActiveSection('dashboard');
+      setConfirmLogoutOpen(false);
+    } finally {
+      setLoggingOut(false);
     }
-    setToken(null);
-    setCurrentUser(null);
-    setActiveSection('dashboard');
   }
 
   if (checkingSession) {
@@ -118,6 +128,8 @@ export default function App() {
     rank: 'Class Rank',
     'report-card': 'Report Card',
     worksheets: 'Online Worksheets',
+    timetable: 'Class Timetable',
+    messages: 'Messages',
     profile: 'Profile Settings',
   };
 
@@ -131,8 +143,8 @@ export default function App() {
       : sectionTitles[activeSection];
 
   return (
-    <main className="w-full min-h-screen bg-[#f7f8fa] grid grid-cols-1 min-[851px]:grid-cols-[230px_1fr]">
-      <aside className="hidden min-[851px]:flex flex-col bg-[#152a46] text-white px-[22px] py-7">
+    <main className="print-main-layout w-full min-h-screen bg-[#f7f8fa] grid grid-cols-1 min-[851px]:grid-cols-[230px_1fr]">
+      <aside className="no-print hidden min-[851px]:flex flex-col bg-[#152a46] text-white px-[22px] py-7">
         <div className="flex items-center gap-3 mb-[38px] font-bold text-[16px]">
           <BrandCrest sizeClassName="w-12 h-12" alt="" />
           <span className="whitespace-nowrap shrink-0">MRCS Portal</span>
@@ -168,16 +180,16 @@ export default function App() {
         </nav>
       </aside>
 
-      <section className="px-4 py-6 min-[851px]:px-10 min-[851px]:py-[34px]">
+      <section className="print-main-content px-4 py-6 min-[851px]:px-10 min-[851px]:py-[34px]">
         {/* Mobile header bar */}
-        <div className="flex min-[851px]:hidden items-center justify-between gap-3 pb-4 mb-5 border-b border-[#e4e7eb]">
+        <div className="no-print flex min-[851px]:hidden items-center justify-between gap-3 pb-4 mb-5 border-b border-[#e4e7eb]">
           <div className="flex items-center gap-2.5 font-bold text-[#152a46]">
             <BrandCrest sizeClassName="w-9 h-9" alt="" />
             <span className="whitespace-nowrap shrink-0">MRCS Portal</span>
           </div>
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => setConfirmLogoutOpen(true)}
             className="px-3 py-2 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[13px] font-bold cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.04] hover:border-[#d6ad32] hover:bg-[#fdfaf0] hover:shadow-[0_4px_12px_rgba(21,42,70,0.08)] active:scale-[0.97] whitespace-nowrap shrink-0"
           >
             Sign out
@@ -185,7 +197,7 @@ export default function App() {
         </div>
 
         {currentUser.role !== 'admin' && (
-          <div className="flex min-[851px]:hidden items-center gap-1.5 overflow-x-auto pb-3 mb-4">
+          <div className="no-print flex min-[851px]:hidden items-center gap-1.5 overflow-x-auto pb-3 mb-4">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -203,7 +215,7 @@ export default function App() {
           </div>
         )}
 
-        <header className="flex items-center justify-between gap-4 mb-7">
+        <header className="no-print flex items-center justify-between gap-4 mb-7">
           <div>
             <h1 className="m-0 font-serif-heritage text-[#152a46] text-[28px] min-[851px]:text-[32px] font-medium">
               {dashboardTitle}
@@ -219,7 +231,7 @@ export default function App() {
           <button
             type="button"
             id="logoutButton"
-            onClick={handleLogout}
+            onClick={() => setConfirmLogoutOpen(true)}
             className="hidden min-[851px]:inline-block px-3.5 py-2.5 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[14px] font-bold cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.04] hover:border-[#d6ad32] hover:bg-[#fdfaf0] hover:shadow-[0_4px_12px_rgba(21,42,70,0.08)] active:scale-[0.97] whitespace-nowrap shrink-0"
           >
             Sign out
@@ -237,6 +249,51 @@ export default function App() {
           />
         )}
       </section>
+
+      {confirmLogoutOpen && (
+        <div
+          className="fixed inset-0 z-30 grid place-items-center p-5 bg-[#152a46]/55"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logoutConfirmTitle"
+          onClick={() => {
+            if (!loggingOut) setConfirmLogoutOpen(false);
+          }}
+        >
+          <div
+            className="w-[min(420px,100%)] rounded-[12px] p-6 bg-white shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2
+              id="logoutConfirmTitle"
+              className="mt-0 mb-2 font-serif-heritage text-[#152a46] text-[22px] font-medium"
+            >
+              Sign out of MRCS Portal?
+            </h2>
+            <p className="m-0 mb-6 text-[#243044] text-[14px] leading-relaxed">
+              You are signed in as <strong>{currentUser.name}</strong>. Confirm to end your current session.
+            </p>
+            <div className="flex gap-2.5 justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmLogoutOpen(false)}
+                disabled={loggingOut}
+                className="px-4 py-2.5 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[14px] font-bold cursor-pointer disabled:opacity-70 whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="px-4 py-2.5 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[14px] font-bold cursor-pointer disabled:opacity-70 whitespace-nowrap shrink-0"
+              >
+                {loggingOut ? 'Signing out...' : 'Sign out'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

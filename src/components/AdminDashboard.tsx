@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { AlertCircle, CheckCircle2, Download, Plus, Trash2, Upload } from 'lucide-react';
 import type { PortalUser, TeachingAssignment, UserRole } from '../types/portal';
 import { parseJsonSafe } from '../utils/api';
 
@@ -53,6 +53,17 @@ export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
   // Delete confirmation modal state
   const [userToDelete, setUserToDelete] = useState<PortalUser | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Bulk CSV student import modal state
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [csvResult, setCsvResult] = useState<{
+    createdCount: number;
+    skippedCount: number;
+    errors: string[];
+  } | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -281,7 +292,19 @@ export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
           ))}
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCsvModalOpen(true);
+              setCsvError(null);
+              setCsvResult(null);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[14px] font-bold cursor-pointer hover:border-[#d6ad32] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Import CSV</span>
+          </button>
           <button
             type="button"
             onClick={openRemakeAdminModal}
@@ -666,6 +689,321 @@ export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
           </div>
         </div>
       )}
+
+      {/* Bulk CSV Student Import Modal */}
+      {csvModalOpen && (
+        <CsvImportModal
+          csvText={csvText}
+          setCsvText={setCsvText}
+          importing={importingCsv}
+          error={csvError}
+          result={csvResult}
+          onClose={() => {
+            if (!importingCsv) setCsvModalOpen(false);
+          }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setCsvError(null);
+            setCsvResult(null);
+
+            const parsedRows = parseStudentCsvRows(csvText);
+            if (parsedRows.length === 0) {
+              setCsvError(
+                'No valid CSV rows detected. Include header: name,username,email,grade,section,password'
+              );
+              return;
+            }
+
+            setImportingCsv(true);
+            try {
+              const response = await fetch('/api/users/bulk-import', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ students: parsedRows }),
+              });
+              const data = await parseJsonSafe<{
+                error?: string;
+                createdCount?: number;
+                skippedCount?: number;
+                errors?: string[];
+              }>(response);
+              if (!response.ok) {
+                if (Array.isArray(data.errors) && data.errors.length > 0) {
+                  setCsvResult({
+                    createdCount: 0,
+                    skippedCount: data.errors.length,
+                    errors: data.errors,
+                  });
+                }
+                throw new Error(data.error || 'CSV import failed.');
+              }
+              setCsvResult({
+                createdCount: data.createdCount ?? 0,
+                skippedCount: data.skippedCount ?? 0,
+                errors: Array.isArray(data.errors) ? data.errors : [],
+              });
+              await loadUsers();
+            } catch (err) {
+              setCsvError(err instanceof Error ? err.message : 'CSV import failed.');
+            } finally {
+              setImportingCsv(false);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
+
+interface ParsedCsvStudentRow {
+  name: string;
+  username: string;
+  email: string;
+  grade: string;
+  section: string;
+  password: string;
+}
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseStudentCsvRows(raw: string): ParsedCsvStudentRow[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return [];
+
+  const firstCells = splitCsvLine(lines[0]).map((c) => c.toLowerCase());
+  const hasHeader =
+    firstCells.includes('username') ||
+    firstCells.includes('name') ||
+    firstCells.includes('grade');
+
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+  const colIndex = (colName: string, fallbackIdx: number) => {
+    if (!hasHeader) return fallbackIdx;
+    const idx = firstCells.indexOf(colName);
+    return idx >= 0 ? idx : fallbackIdx;
+  };
+
+  const nameIdx = colIndex('name', 0);
+  const usernameIdx = colIndex('username', 1);
+  const emailIdx = colIndex('email', 2);
+  const gradeIdx = colIndex('grade', 3);
+  const sectionIdx = colIndex('section', 4);
+  const passwordIdx = colIndex('password', 5);
+
+  return dataLines.map((line) => {
+    const cells = splitCsvLine(line);
+    return {
+      name: cells[nameIdx] ?? '',
+      username: cells[usernameIdx] ?? '',
+      email: cells[emailIdx] ?? '',
+      grade: cells[gradeIdx] ?? '',
+      section: cells[sectionIdx] ?? '',
+      password: cells[passwordIdx] ?? '',
+    };
+  });
+}
+
+function CsvImportModal({
+  csvText,
+  setCsvText,
+  importing,
+  error,
+  result,
+  onClose,
+  onSubmit,
+}: {
+  csvText: string;
+  setCsvText: (val: string) => void;
+  importing: boolean;
+  error: string | null;
+  result: { createdCount: number; skippedCount: number; errors: string[] } | null;
+  onClose: () => void;
+  onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+}) {
+  function handleFileUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCsvText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function downloadSampleCsv() {
+    const sample =
+      'name,username,email,grade,section,password\n' +
+      'Abebe Bikila,abebe.b,abebe@mrcs.edu,Grade 10,A,MrcsStudent#2026\n' +
+      'Sara Tadesse,sara.t,sara@mrcs.edu,Grade 10,A,MrcsStudent#2026\n';
+    const blob = new Blob([sample], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mrcs-students-template.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  const detectedCount = parseStudentCsvRows(csvText).length;
+
+  return (
+    <div
+      className="fixed inset-0 z-20 grid place-items-center p-5 bg-[#152a46]/55"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="csvModalTitle"
+      onClick={onClose}
+    >
+      <form
+        className="w-[min(620px,100%)] max-h-[90vh] overflow-y-auto rounded-[12px] p-6 bg-white shadow-xl"
+        onSubmit={onSubmit}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h2
+              id="csvModalTitle"
+              className="m-0 mb-1 font-serif-heritage text-[#152a46] text-[24px] font-medium"
+            >
+              Bulk import students
+            </h2>
+            <p className="m-0 text-[13px] text-[#7a8391]">
+              Upload a CSV file or paste rows with columns: name, username, email, grade, section, password (12+ chars).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={downloadSampleCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[12px] font-bold cursor-pointer hover:border-[#d6ad32] whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Sample CSV</span>
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-800"
+          >
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {result && result.createdCount > 0 && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>
+                Imported {result.createdCount} student{result.createdCount === 1 ? '' : 's'}
+              </strong>
+              {result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''}.
+            </div>
+          </div>
+        )}
+
+        {result && result.errors.length > 0 && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-900 max-h-[120px] overflow-y-auto">
+            <div className="font-bold mb-1">Skipped rows:</div>
+            <ul className="m-0 pl-4 space-y-0.5">
+              {result.errors.map((errLine, idx) => (
+                <li key={idx}>{errLine}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mb-3">
+          <label
+            htmlFor="csvFileInput"
+            className="block mb-1.5 text-[13px] font-bold text-[#152a46]"
+          >
+            Upload .csv file
+          </label>
+          <input
+            id="csvFileInput"
+            type="file"
+            accept=".csv,text/csv"
+            onChange={handleFileUpload}
+            className="block w-full text-[13px] text-[#243044] file:mr-3 file:py-2 file:px-3 file:rounded-[7px] file:border file:border-[#dce1e7] file:bg-[#f7f8fa] file:text-[#152a46] file:font-bold file:cursor-pointer"
+          />
+        </div>
+
+        <div className="mb-5">
+          <div className="flex items-center justify-between mb-1.5">
+            <label
+              htmlFor="csvTextarea"
+              className="text-[13px] font-bold text-[#152a46]"
+            >
+              CSV rows
+            </label>
+            <span className="text-[12px] text-[#7a8391] tabular-nums">
+              {detectedCount} student row{detectedCount === 1 ? '' : 's'} ready
+            </span>
+          </div>
+          <textarea
+            id="csvTextarea"
+            rows={6}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder={'name,username,email,grade,section,password\nAbebe Bikila,abebe.b,abebe@mrcs.edu,Grade 10,A,MrcsStudent#2026'}
+            className="w-full border border-[#dce1e7] rounded-lg p-3 bg-white text-[#243044] text-[13px] font-mono outline-none focus:border-[#a87b10]"
+          />
+        </div>
+
+        <div className="flex gap-2.5 justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={importing}
+            className="px-4 py-2.5 rounded-[7px] bg-white border border-[#dce1e7] text-[#1d3557] text-[14px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Close
+          </button>
+          <button
+            type="submit"
+            disabled={importing || detectedCount === 0}
+            className="px-4 py-2.5 rounded-[7px] border-0 bg-[#d6ad32] hover:bg-[#c59d26] text-[#152a46] text-[14px] font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {importing ? 'Importing...' : `Import ${detectedCount} student${detectedCount === 1 ? '' : 's'}`}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+

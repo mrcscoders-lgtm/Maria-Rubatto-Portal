@@ -97,11 +97,57 @@ export interface OnlineWorksheet {
   submissions?: WorksheetSubmissionSummary[];
 }
 
+export type AnnouncementCategory = 'Notice' | 'Event' | 'Academic' | 'Urgent';
+
+export interface SchoolAnnouncement {
+  id: string;
+  title: string;
+  summary: string;
+  category: AnnouncementCategory;
+  eventDate?: string;
+  publishedAt: string;
+  authorName: string;
+  authorId?: string;
+  pinned?: boolean;
+}
+
+export type WeekdayName = 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday';
+
+export interface TimetableSlot {
+  id: string;
+  dayOfWeek: WeekdayName;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+  grade: string;
+  section: string;
+  createdById?: string;
+}
+
+export interface PortalMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  recipientId: string;
+  recipientName: string;
+  recipientRole: UserRole;
+  subject: string;
+  body: string;
+  createdAt: string;
+  readAt?: string;
+}
+
 export interface PortalAcademicData {
   grades: GradeRecord[];
   attendance: AttendanceRecord[];
   reportSummary: ReportTermSummary;
   worksheets: OnlineWorksheet[];
+  announcements: SchoolAnnouncement[];
+  timetable: TimetableSlot[];
+  unreadMessagesCount?: number;
   roster?: StudentRosterEntry[];
 }
 
@@ -112,4 +158,6 @@ export type MemberSection =
   | 'report-card'
   | 'rank'
   | 'worksheets'
+  | 'timetable'
+  | 'messages'
   | 'profile';

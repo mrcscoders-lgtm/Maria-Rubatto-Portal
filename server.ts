@@ -8,14 +8,19 @@ import type { Request, Response, NextFunction } from 'express';
 import nodemailer from 'nodemailer';
 import { Pool } from 'pg';
 import type {
+  AnnouncementCategory,
   AttendanceRecord,
   GradeRecord,
   OnlineWorksheet,
   PortalAcademicData,
+  PortalMessage,
   PortalUser,
+  SchoolAnnouncement,
   StudentRosterEntry,
   TeachingAssignment,
+  TimetableSlot,
   UserRole,
+  WeekdayName,
   WorksheetQuestion,
   WorksheetSubmissionSummary,
 } from './src/types/portal';
@@ -114,6 +119,7 @@ interface StoreData {
   users: StoredUser[];
   academic: PortalAcademicData;
   studentRecords: Record<string, StudentAcademicRecord>;
+  messages: PortalMessage[];
   pendingResetCodes: Record<string, PendingResetCode>;
   revokedTokens: Record<string, number>;
   sessionSecret?: string;
@@ -347,7 +353,150 @@ function createDefaultAcademicData(): PortalAcademicData {
         ],
       },
     ],
+    announcements: createDefaultAnnouncements(),
+    timetable: createDefaultTimetable(),
   };
+}
+
+function createDefaultAnnouncements(): SchoolAnnouncement[] {
+  return [
+    {
+      id: 'ann-1',
+      title: 'First Semester Term 2 Midterm Examinations',
+      summary:
+        'Midterm assessments begin Monday, December 21 across all grade levels. Students should arrive by 7:45 AM in full school uniform with required stationery.',
+      category: 'Academic',
+      eventDate: '2026-12-21',
+      publishedAt: '2026-12-16T08:30:00.000Z',
+      authorName: 'Office of Academic Affairs',
+      pinned: true,
+    },
+    {
+      id: 'ann-2',
+      title: 'Parent–Teacher Academic Consultation Day',
+      summary:
+        'Homeroom advisers and subject teachers will meet families in the Main Hall from 8:30 AM to 2:00 PM to review Term 2 progress and conduct reports.',
+      category: 'Event',
+      eventDate: '2026-12-28',
+      publishedAt: '2026-12-15T10:00:00.000Z',
+      authorName: 'Sr. Elena Tesfaye',
+    },
+    {
+      id: 'ann-3',
+      title: 'Online Worksheet Submission Reminder',
+      summary:
+        'Remember that timed online worksheets automatically submit after 30 minutes once opened. Review your notes before starting any pending assignment.',
+      category: 'Notice',
+      publishedAt: '2026-12-14T09:15:00.000Z',
+      authorName: 'School Administration',
+    },
+    {
+      id: 'ann-4',
+      title: 'Community Formation Assembly & Choir Rehearsal',
+      summary:
+        'All Grade 9–12 students will gather in the Courtyard Chapel at 11:00 AM for the end-of-term formation assembly and choral celebration.',
+      category: 'Event',
+      eventDate: '2026-12-30',
+      publishedAt: '2026-12-12T11:00:00.000Z',
+      authorName: 'Student Formation Office',
+    },
+  ];
+}
+
+const WEEKDAY_ORDER: Record<WeekdayName, number> = {
+  Monday: 1,
+  Tuesday: 2,
+  Wednesday: 3,
+  Thursday: 4,
+  Friday: 5,
+};
+
+function createDefaultTimetable(): TimetableSlot[] {
+  return [
+    {
+      id: 'tt-1',
+      dayOfWeek: 'Monday',
+      startTime: '08:00',
+      endTime: '08:50',
+      subject: 'Mathematics',
+      teacherName: 'Sr. Elena Tesfaye',
+      room: 'Room 201',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+    {
+      id: 'tt-2',
+      dayOfWeek: 'Monday',
+      startTime: '09:00',
+      endTime: '09:50',
+      subject: 'English Literature',
+      teacherName: 'Mr. Daniel Bekele',
+      room: 'Room 104',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+    {
+      id: 'tt-3',
+      dayOfWeek: 'Tuesday',
+      startTime: '08:00',
+      endTime: '08:50',
+      subject: 'Biology & Life Sciences',
+      teacherName: 'Ms. Selamawit Girma',
+      room: 'Science Lab B',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+    {
+      id: 'tt-4',
+      dayOfWeek: 'Wednesday',
+      startTime: '10:15',
+      endTime: '11:05',
+      subject: 'Civic & Ethical Education',
+      teacherName: 'Mr. Yohannes Alemu',
+      room: 'Room 108',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+    {
+      id: 'tt-5',
+      dayOfWeek: 'Thursday',
+      startTime: '08:00',
+      endTime: '08:50',
+      subject: 'Physics',
+      teacherName: 'Mr. Dawit Tadesse',
+      room: 'Physics Lab',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+    {
+      id: 'tt-6',
+      dayOfWeek: 'Friday',
+      startTime: '11:00',
+      endTime: '11:50',
+      subject: 'Homeroom & Formation',
+      teacherName: 'Sr. Elena Tesfaye',
+      room: 'Courtyard Hall',
+      grade: 'Grade 10',
+      section: 'A',
+    },
+  ];
+}
+
+function sortTimetable(items: TimetableSlot[]): TimetableSlot[] {
+  return [...items].sort((a, b) => {
+    const dayDiff = (WEEKDAY_ORDER[a.dayOfWeek] ?? 9) - (WEEKDAY_ORDER[b.dayOfWeek] ?? 9);
+    if (dayDiff !== 0) return dayDiff;
+    return a.startTime.localeCompare(b.startTime);
+  });
+}
+
+function sortAnnouncements(items: SchoolAnnouncement[]): SchoolAnnouncement[] {
+  return [...items].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+      return a.pinned ? -1 : 1;
+    }
+    return b.publishedAt.localeCompare(a.publishedAt);
+  });
 }
 
 function normalizeStoreData(parsed: Partial<StoreData>): StoreData {
@@ -359,6 +508,12 @@ function normalizeStoreData(parsed: Partial<StoreData>): StoreData {
         ? ws.timeLimitMinutes
         : 30,
   }));
+  academic.announcements = Array.isArray(academic.announcements)
+    ? academic.announcements
+    : createDefaultAnnouncements();
+  academic.timetable = Array.isArray(academic.timetable)
+    ? academic.timetable
+    : createDefaultTimetable();
   const now = Date.now();
   const rawCodes =
     parsed.pendingResetCodes && typeof parsed.pendingResetCodes === 'object'
@@ -387,6 +542,7 @@ function normalizeStoreData(parsed: Partial<StoreData>): StoreData {
       parsed.studentRecords && typeof parsed.studentRecords === 'object'
         ? parsed.studentRecords
         : {},
+    messages: Array.isArray(parsed.messages) ? parsed.messages : [],
     pendingResetCodes,
     revokedTokens,
     sessionSecret:
@@ -401,6 +557,7 @@ function createInitialStore(): StoreData {
     users: [],
     academic: createDefaultAcademicData(),
     studentRecords: {},
+    messages: [],
     pendingResetCodes: {},
     revokedTokens: {},
     sessionSecret: ENV_SESSION_SECRET ? undefined : crypto.randomBytes(32).toString('hex'),
@@ -1232,6 +1389,102 @@ app.get(
   })
 );
 
+// Admin: Bulk import student accounts from CSV rows
+app.post(
+  '/api/users/bulk-import',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const rawStudents = Array.isArray(req.body?.students) ? req.body.students : [];
+    if (rawStudents.length === 0 || rawStudents.length > 200) {
+      res.status(400).json({ error: 'Provide between 1 and 200 student rows to import.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const existingUsernames = new Set(
+      store.users.map((u) => u.username.toLowerCase())
+    );
+    const seenBatchUsernames = new Set<string>();
+    const createdUsers: PortalUser[] = [];
+    const errors: string[] = [];
+
+    for (let i = 0; i < rawStudents.length; i += 1) {
+      const row = rawStudents[i];
+      const rowNum = i + 1;
+      if (!row || typeof row !== 'object') {
+        errors.push(`Row ${rowNum}: Invalid row format.`);
+        continue;
+      }
+
+      const name = typeof row.name === 'string' ? row.name.trim() : '';
+      const username = typeof row.username === 'string' ? row.username.trim() : '';
+      const email =
+        typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
+      const grade = typeof row.grade === 'string' ? row.grade.trim() : '';
+      const section = typeof row.section === 'string' ? row.section.trim() : '';
+      const password = typeof row.password === 'string' ? row.password : '';
+
+      if (name.length < 2 || name.length > 80) {
+        errors.push(`Row ${rowNum}: Name must be 2–80 characters.`);
+        continue;
+      }
+      if (!USERNAME_PATTERN.test(username)) {
+        errors.push(`Row ${rowNum} (${username || 'missing username'}): Invalid username.`);
+        continue;
+      }
+      const lowerUsername = username.toLowerCase();
+      if (existingUsernames.has(lowerUsername) || seenBatchUsernames.has(lowerUsername)) {
+        errors.push(`Row ${rowNum} (${username}): Username already exists or is duplicated.`);
+        continue;
+      }
+      if (email && !EMAIL_PATTERN.test(email)) {
+        errors.push(`Row ${rowNum} (${username}): Invalid email address.`);
+        continue;
+      }
+      if (!grade || !section || grade.length > 40 || section.length > 40) {
+        errors.push(`Row ${rowNum} (${username}): Both grade and section are required.`);
+        continue;
+      }
+      if (password.length < 12) {
+        errors.push(`Row ${rowNum} (${username}): Password must be at least 12 characters.`);
+        continue;
+      }
+
+      seenBatchUsernames.add(lowerUsername);
+      const newUser: StoredUser = {
+        id: crypto.randomUUID(),
+        name,
+        username,
+        email: email || undefined,
+        role: 'student',
+        grade,
+        section,
+        passwordHash: hashPassword(password),
+        createdAt: new Date().toISOString(),
+      };
+      store.users.push(newUser);
+      createdUsers.push(sanitizeUser(newUser));
+    }
+
+    if (createdUsers.length === 0) {
+      res.status(400).json({
+        error: errors[0] || 'No valid student rows found to import.',
+        errors,
+      });
+      return;
+    }
+
+    await saveStore(store);
+    res.status(201).json({
+      createdCount: createdUsers.length,
+      skippedCount: errors.length,
+      errors,
+      users: createdUsers,
+    });
+  })
+);
+
 // Admin: Create account
 app.post(
   '/api/users',
@@ -1554,9 +1807,27 @@ app.get(
       .filter((ws) => teacherCanViewWorksheet(authUser, ws))
       .map((ws) => hydrateWorksheetForTeacher(ws, store, assignedStudents));
 
+    const timetable = sortTimetable(
+      (store.academic.timetable ?? []).filter((slot) => {
+        if (authUser.role === 'admin') return true;
+        const assignments = authUser.teachingAssignments ?? [];
+        return assignments.some(
+          (a) =>
+            normalizeClassKey(a.grade, a.section) ===
+            normalizeClassKey(slot.grade, slot.section)
+        );
+      })
+    );
+    const unreadMessagesCount = (store.messages ?? []).filter(
+      (m) => m.recipientId === authUser.id && !m.readAt
+    ).length;
+
     res.json({
       academic: {
         ...store.academic,
+        announcements: sortAnnouncements(store.academic.announcements),
+        timetable,
+        unreadMessagesCount,
         worksheets,
         roster,
       },
@@ -1574,6 +1845,16 @@ app.get(
   const worksheets = store.academic.worksheets
     .filter((ws) => studentCanAccessWorksheet(authUser, ws))
     .map((ws) => hydrateWorksheetForStudent(ws, rec));
+  const studentTimetable = sortTimetable(
+    (store.academic.timetable ?? []).filter(
+      (slot) =>
+        normalizeClassKey(slot.grade, slot.section) ===
+        normalizeClassKey(authUser.grade ?? '', authUser.section ?? '')
+    )
+  );
+  const unreadMessagesCount = (store.messages ?? []).filter(
+    (m) => m.recipientId === authUser.id && !m.readAt
+  ).length;
 
   let classRank = 'Not ranked yet';
   if (storedStudent) {
@@ -1596,6 +1877,9 @@ app.get(
       grades,
       attendance,
       worksheets,
+      announcements: sortAnnouncements(store.academic.announcements),
+      timetable: studentTimetable,
+      unreadMessagesCount,
       reportSummary: {
         ...store.academic.reportSummary,
         gradeLevel:
@@ -1611,6 +1895,95 @@ app.get(
       },
     },
     });
+  })
+);
+
+// Teacher or Admin: publish a school announcement or event
+app.post(
+  '/api/announcements',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'Only teachers or administrators can post announcements.' });
+      return;
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
+    const categoryRaw = typeof req.body?.category === 'string' ? req.body.category.trim() : 'Notice';
+    const eventDateRaw = typeof req.body?.eventDate === 'string' ? req.body.eventDate.trim() : '';
+    const pinned = Boolean(req.body?.pinned);
+
+    const validCategories = new Set<AnnouncementCategory>(['Notice', 'Event', 'Academic', 'Urgent']);
+    if (!validCategories.has(categoryRaw as AnnouncementCategory)) {
+      res.status(400).json({ error: 'Category must be Notice, Event, Academic, or Urgent.' });
+      return;
+    }
+    if (title.length < 3 || title.length > 120) {
+      res.status(400).json({ error: 'Announcement title must be between 3 and 120 characters.' });
+      return;
+    }
+    if (summary.length < 5 || summary.length > 600) {
+      res.status(400).json({ error: 'Announcement details must be between 5 and 600 characters.' });
+      return;
+    }
+    if (eventDateRaw && !/^\d{4}-\d{2}-\d{2}$/.test(eventDateRaw)) {
+      res.status(400).json({ error: 'Event date must be formatted as YYYY-MM-DD.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const announcement: SchoolAnnouncement = {
+      id: crypto.randomUUID(),
+      title,
+      summary,
+      category: categoryRaw as AnnouncementCategory,
+      eventDate: eventDateRaw || undefined,
+      publishedAt: new Date().toISOString(),
+      authorName: authUser.name,
+      authorId: authUser.id,
+      pinned,
+    };
+
+    store.academic.announcements = sortAnnouncements([
+      announcement,
+      ...(store.academic.announcements ?? []),
+    ]);
+    await saveStore(store);
+
+    res.status(201).json({ announcement });
+  })
+);
+
+// Teacher or Admin: delete an announcement
+app.delete(
+  '/api/announcements/:id',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'Only teachers or administrators can remove announcements.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const target = (store.academic.announcements ?? []).find((a) => a.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Announcement not found.' });
+      return;
+    }
+    if (authUser.role === 'teacher' && target.authorId && target.authorId !== authUser.id) {
+      res.status(403).json({ error: 'You can only remove announcements that you posted.' });
+      return;
+    }
+
+    store.academic.announcements = (store.academic.announcements ?? []).filter(
+      (a) => a.id !== req.params.id
+    );
+    await saveStore(store);
+
+    res.json({ ok: true });
   })
 );
 
@@ -1769,6 +2142,346 @@ app.post(
 
     await saveStore(store);
     res.json({ grade: gradeRecord });
+  })
+);
+
+// Teacher or Admin: spreadsheet-style bulk grade entry for a whole class
+app.post(
+  '/api/teacher/grades/bulk',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'Only teachers or administrators can record grades.' });
+      return;
+    }
+
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+
+    if (!subject || subject.length > 80) {
+      res.status(400).json({ error: 'Subject name is required (max 80 characters).' });
+      return;
+    }
+    if (entries.length === 0 || entries.length > 150) {
+      res.status(400).json({ error: 'Provide between 1 and 150 student grade rows.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    let updatedCount = 0;
+
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') {
+        res.status(400).json({ error: 'Invalid grade row payload.' });
+        return;
+      }
+      const studentId = typeof item.studentId === 'string' ? item.studentId : '';
+      const quarter1 = Number(item.quarter1);
+      const quarter2 = Number(item.quarter2);
+      const midterm = Number(item.midterm);
+      const remarks = typeof item.remarks === 'string' ? item.remarks.trim().slice(0, 120) : '';
+
+      if (
+        [quarter1, quarter2, midterm].some(
+          (n) => !Number.isFinite(n) || n < 0 || n > 100
+        )
+      ) {
+        res.status(400).json({ error: 'All scores must be valid numbers between 0 and 100.' });
+        return;
+      }
+
+      const student = store.users.find((u) => u.id === studentId && u.role === 'student');
+      if (!student) {
+        res.status(404).json({ error: 'One or more student accounts could not be found.' });
+        return;
+      }
+      if (!teacherCanAccessStudent(authUser, student)) {
+        res.status(403).json({
+          error: `You are not assigned to ${student.grade ?? ''} ${student.section ?? ''}.`,
+        });
+        return;
+      }
+
+      const rec = getOrCreateStudentRecord(store, student.id);
+      const q1 = Math.round(quarter1 * 10) / 10;
+      const q2 = Math.round(quarter2 * 10) / 10;
+      const mid = Math.round(midterm * 10) / 10;
+      const avg = Math.round(((q1 + q2 + mid) / 3) * 10) / 10;
+
+      const existingIdx = rec.grades.findIndex(
+        (g) => g.subject.toLowerCase() === subject.toLowerCase()
+      );
+      const gradeRecord: GradeRecord = {
+        id: existingIdx >= 0 ? rec.grades[existingIdx].id : crypto.randomUUID(),
+        subject,
+        teacher: authUser.name,
+        quarter1: q1,
+        quarter2: q2,
+        midterm: mid,
+        currentAverage: avg,
+        remarks: remarks || 'Recorded',
+      };
+
+      if (existingIdx >= 0) {
+        rec.grades[existingIdx] = gradeRecord;
+      } else {
+        rec.grades.push(gradeRecord);
+      }
+      updatedCount += 1;
+    }
+
+    await saveStore(store);
+    res.json({ ok: true, updatedCount });
+  })
+);
+
+// Teacher or Admin: add a weekly class timetable slot
+app.post(
+  '/api/timetable',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'Only teachers or administrators can update timetables.' });
+      return;
+    }
+
+    const dayOfWeek = typeof req.body?.dayOfWeek === 'string' ? req.body.dayOfWeek.trim() : '';
+    const startTime = typeof req.body?.startTime === 'string' ? req.body.startTime.trim() : '';
+    const endTime = typeof req.body?.endTime === 'string' ? req.body.endTime.trim() : '';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const room = typeof req.body?.room === 'string' ? req.body.room.trim() : '';
+    const grade = typeof req.body?.grade === 'string' ? req.body.grade.trim() : '';
+    const section = typeof req.body?.section === 'string' ? req.body.section.trim() : '';
+    const teacherName =
+      typeof req.body?.teacherName === 'string' && req.body.teacherName.trim()
+        ? req.body.teacherName.trim().slice(0, 80)
+        : authUser.name;
+
+    if (!WEEKDAY_ORDER[dayOfWeek as WeekdayName]) {
+      res.status(400).json({ error: 'Please select a weekday between Monday and Friday.' });
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime) || startTime >= endTime) {
+      res.status(400).json({ error: 'Please provide valid start and end times (HH:MM).' });
+      return;
+    }
+    if (subject.length < 2 || subject.length > 80) {
+      res.status(400).json({ error: 'Subject name must be between 2 and 80 characters.' });
+      return;
+    }
+    if (!room || room.length > 40) {
+      res.status(400).json({ error: 'Room or location is required (max 40 characters).' });
+      return;
+    }
+    if (!grade || !section || grade.length > 40 || section.length > 40) {
+      res.status(400).json({ error: 'Please select both grade and section.' });
+      return;
+    }
+
+    if (authUser.role === 'teacher') {
+      const allowed = (authUser.teachingAssignments ?? []).some(
+        (a) => normalizeClassKey(a.grade, a.section) === normalizeClassKey(grade, section)
+      );
+      if (!allowed) {
+        res.status(403).json({ error: `You are not assigned to ${grade} · Section ${section}.` });
+        return;
+      }
+    }
+
+    const store = await ensureStore();
+    const slot: TimetableSlot = {
+      id: crypto.randomUUID(),
+      dayOfWeek: dayOfWeek as WeekdayName,
+      startTime,
+      endTime,
+      subject,
+      teacherName,
+      room,
+      grade,
+      section,
+      createdById: authUser.id,
+    };
+
+    store.academic.timetable = sortTimetable([...(store.academic.timetable ?? []), slot]);
+    await saveStore(store);
+    res.status(201).json({ slot });
+  })
+);
+
+// Teacher or Admin: delete a timetable slot
+app.delete(
+  '/api/timetable/:id',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser;
+    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
+      res.status(403).json({ error: 'Only teachers or administrators can modify timetables.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const slot = (store.academic.timetable ?? []).find((s) => s.id === req.params.id);
+    if (!slot) {
+      res.status(404).json({ error: 'Timetable entry not found.' });
+      return;
+    }
+    if (authUser.role === 'teacher') {
+      const allowed = (authUser.teachingAssignments ?? []).some(
+        (a) =>
+          normalizeClassKey(a.grade, a.section) === normalizeClassKey(slot.grade, slot.section)
+      );
+      if (!allowed) {
+        res.status(403).json({ error: 'You are not assigned to this class timetable.' });
+        return;
+      }
+    }
+
+    store.academic.timetable = (store.academic.timetable ?? []).filter(
+      (s) => s.id !== req.params.id
+    );
+    await saveStore(store);
+    res.json({ ok: true });
+  })
+);
+
+// Authenticated: Direct teacher-student feedback messages
+app.get(
+  '/api/messages',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser!;
+    const store = await ensureStore();
+
+    const userMessages = (store.messages ?? [])
+      .filter((m) => m.senderId === authUser.id || m.recipientId === authUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    let recipients: PortalUser[] = [];
+    if (authUser.role === 'student') {
+      const storedStudent = store.users.find((u) => u.id === authUser.id);
+      recipients = store.users
+        .filter((u) => {
+          if (u.role === 'admin') return true;
+          if (u.role === 'teacher' && storedStudent) {
+            return teacherCanAccessStudent(sanitizeUser(u), storedStudent);
+          }
+          return false;
+        })
+        .map(sanitizeUser);
+    } else if (authUser.role === 'teacher') {
+      recipients = store.users
+        .filter((u) => {
+          if (u.role === 'admin') return true;
+          if (u.role === 'student') {
+            return teacherCanAccessStudent(authUser, u);
+          }
+          return false;
+        })
+        .map(sanitizeUser);
+    } else {
+      recipients = store.users
+        .filter((u) => u.id !== authUser.id)
+        .map(sanitizeUser);
+    }
+
+    res.json({
+      messages: userMessages,
+      recipients,
+    });
+  })
+);
+
+app.post(
+  '/api/messages',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser!;
+    const recipientId = typeof req.body?.recipientId === 'string' ? req.body.recipientId : '';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+
+    if (!recipientId) {
+      res.status(400).json({ error: 'Please select a recipient.' });
+      return;
+    }
+    if (subject.length < 2 || subject.length > 120) {
+      res.status(400).json({ error: 'Message subject must be between 2 and 120 characters.' });
+      return;
+    }
+    if (body.length < 2 || body.length > 1000) {
+      res.status(400).json({ error: 'Message body must be between 2 and 1000 characters.' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const recipient = store.users.find((u) => u.id === recipientId);
+    if (!recipient) {
+      res.status(404).json({ error: 'Recipient account not found.' });
+      return;
+    }
+
+    if (authUser.role === 'student') {
+      const storedStudent = store.users.find((u) => u.id === authUser.id);
+      const allowed =
+        recipient.role === 'admin' ||
+        (recipient.role === 'teacher' &&
+          storedStudent &&
+          teacherCanAccessStudent(sanitizeUser(recipient), storedStudent));
+      if (!allowed) {
+        res.status(403).json({ error: 'You can only message your assigned teachers or administrators.' });
+        return;
+      }
+    } else if (authUser.role === 'teacher') {
+      const allowed =
+        recipient.role === 'admin' ||
+        (recipient.role === 'student' && teacherCanAccessStudent(authUser, recipient));
+      if (!allowed) {
+        res.status(403).json({ error: 'You can only message students in your assigned classes or administrators.' });
+        return;
+      }
+    }
+
+    const message: PortalMessage = {
+      id: crypto.randomUUID(),
+      senderId: authUser.id,
+      senderName: authUser.name,
+      senderRole: authUser.role,
+      recipientId: recipient.id,
+      recipientName: recipient.name,
+      recipientRole: recipient.role,
+      subject,
+      body,
+      createdAt: new Date().toISOString(),
+    };
+
+    store.messages = [message, ...(store.messages ?? [])];
+    await saveStore(store);
+    res.status(201).json({ message });
+  })
+);
+
+app.post(
+  '/api/messages/:id/read',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser!;
+    const store = await ensureStore();
+    const msg = (store.messages ?? []).find((m) => m.id === req.params.id);
+    if (!msg) {
+      res.status(404).json({ error: 'Message not found.' });
+      return;
+    }
+    if (msg.recipientId !== authUser.id) {
+      res.status(403).json({ error: 'You can only mark your own received messages as read.' });
+      return;
+    }
+    if (!msg.readAt) {
+      msg.readAt = new Date().toISOString();
+      await saveStore(store);
+    }
+    res.json({ message: msg });
   })
 );
 

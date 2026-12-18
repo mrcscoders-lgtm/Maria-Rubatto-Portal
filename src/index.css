@@ -50,3 +50,30 @@
 .gold-cta:hover:not(:disabled) {
   background: linear-gradient(135deg, #d6ad32, #a87b10);
 }
+
+@media print {
+  body {
+    background: #ffffff;
+    color: #152a46;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-main-layout {
+    display: block !important;
+    background: #ffffff !important;
+  }
+
+  .print-main-content {
+    padding: 0 !important;
+  }
+
+  .print-report-sheet {
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+}
+

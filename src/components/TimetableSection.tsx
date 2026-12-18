@@ -10,6 +10,7 @@ import {
 import type {
   PortalUser,
   StudentRosterEntry,
+  TeachingAssignment,
   TimetableSlot,
   WeekdayName,
 } from '../types/portal';
@@ -20,6 +21,8 @@ interface TimetableSectionProps {
   currentUser: PortalUser;
   timetable: TimetableSlot[];
   roster?: StudentRosterEntry[];
+  teachers?: PortalUser[];
+  knownClasses?: TeachingAssignment[];
   onRefresh: () => Promise<void>;
 }
 
@@ -36,19 +39,32 @@ export function TimetableSection({
   currentUser,
   timetable,
   roster = [],
+  teachers = [],
+  knownClasses = [],
   onRefresh,
 }: TimetableSectionProps) {
-  const canEdit = currentUser.role === 'teacher' || currentUser.role === 'admin';
+  const canEdit = currentUser.role === 'admin';
 
   const classOptions = useMemo(() => {
     const map = new Map<string, { grade: string; section: string; label: string }>();
+    for (const c of knownClasses) {
+      const grade = c.grade.trim();
+      const section = c.section.trim();
+      if (!grade || !section) continue;
+      const key = `${grade.toLowerCase()}::${section.toLowerCase()}`;
+      if (!map.has(key)) {
+        map.set(key, { grade, section, label: `${grade} · Section ${section}` });
+      }
+    }
     if (currentUser.teachingAssignments) {
       for (const a of currentUser.teachingAssignments) {
         const grade = a.grade.trim();
         const section = a.section.trim();
         if (!grade || !section) continue;
         const key = `${grade.toLowerCase()}::${section.toLowerCase()}`;
-        map.set(key, { grade, section, label: `${grade} · Section ${section}` });
+        if (!map.has(key)) {
+          map.set(key, { grade, section, label: `${grade} · Section ${section}` });
+        }
       }
     }
     for (const entry of roster) {
@@ -70,7 +86,17 @@ export function TimetableSection({
       }
     }
     return Array.from(map.entries()).map(([key, val]) => ({ key, ...val }));
-  }, [currentUser.teachingAssignments, roster, timetable]);
+  }, [currentUser.teachingAssignments, knownClasses, roster, timetable]);
+
+  const gradeSuggestions = useMemo(
+    () => Array.from(new Set(classOptions.map((c) => c.grade))).sort((a, b) => a.localeCompare(b)),
+    [classOptions]
+  );
+
+  const sectionSuggestions = useMemo(
+    () => Array.from(new Set(classOptions.map((c) => c.section))).sort((a, b) => a.localeCompare(b)),
+    [classOptions]
+  );
 
   const [selectedClassKey, setSelectedClassKey] = useState<string>('all');
   const [selectedDayFilter, setSelectedDayFilter] = useState<'all' | WeekdayName>('all');
@@ -80,13 +106,10 @@ export function TimetableSection({
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('09:00');
   const [subject, setSubject] = useState('');
+  const [teacherName, setTeacherName] = useState(() => teachers[0]?.name || '');
   const [room, setRoom] = useState('');
-  const [gradeInput, setGradeInput] = useState(
-    () => classOptions[0]?.grade || currentUser.teachingAssignments?.[0]?.grade || 'Grade 10'
-  );
-  const [sectionInput, setSectionInput] = useState(
-    () => classOptions[0]?.section || currentUser.teachingAssignments?.[0]?.section || 'St. Joseph'
-  );
+  const [gradeInput, setGradeInput] = useState(() => classOptions[0]?.grade || 'Grade 10');
+  const [sectionInput, setSectionInput] = useState(() => classOptions[0]?.section || 'A');
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -128,6 +151,7 @@ export function TimetableSection({
           startTime,
           endTime,
           subject: subject.trim(),
+          teacherName: teacherName.trim() || undefined,
           room: room.trim(),
           grade: gradeInput.trim(),
           section: sectionInput.trim(),
@@ -196,14 +220,16 @@ export function TimetableSection({
 
       <div className="bg-white border border-[#e4e7eb] rounded-[10px] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          {canEdit && classOptions.length > 1 && (
+          {classOptions.length > 1 && (
             <select
               aria-label="Filter timetable by class"
               value={selectedClassKey}
               onChange={(e) => setSelectedClassKey(e.target.value)}
               className="h-[40px] border border-[#dce1e7] rounded-lg px-3 bg-white text-[13px] text-[#243044]"
             >
-              <option value="all">All assigned classes</option>
+              <option value="all">
+                {canEdit ? 'All classes' : 'All assigned classes'}
+              </option>
               {classOptions.map((opt) => (
                 <option key={opt.key} value={opt.key}>
                   {opt.label}
@@ -263,11 +289,11 @@ export function TimetableSection({
         >
           <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#edf0f3]">
             <h2 className="m-0 font-serif-heritage text-[#152a46] text-[20px] font-medium">
-              Add Weekly Timetable Period
+              Set Weekly Timetable Period
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 min-[851px]:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 min-[851px]:grid-cols-4 gap-4">
             <div>
               <label
                 htmlFor="ttDaySelect"
@@ -325,6 +351,25 @@ export function TimetableSection({
 
             <div>
               <label
+                htmlFor="ttRoomInput"
+                className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
+              >
+                Room / Location
+              </label>
+              <input
+                id="ttRoomInput"
+                type="text"
+                value={room}
+                onChange={(e) => setRoom(e.target.value)}
+                placeholder="e.g. Room 204"
+                maxLength={40}
+                required
+                className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
+              />
+            </div>
+
+            <div>
+              <label
                 htmlFor="ttSubjectInput"
                 className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
               >
@@ -344,92 +389,78 @@ export function TimetableSection({
 
             <div>
               <label
-                htmlFor="ttRoomInput"
+                htmlFor="ttTeacherInput"
                 className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
               >
-                Room / Location
+                Assigned teacher
               </label>
               <input
-                id="ttRoomInput"
+                id="ttTeacherInput"
                 type="text"
-                value={room}
-                onChange={(e) => setRoom(e.target.value)}
-                placeholder="e.g. Room 204"
+                list="ttTeacherSuggestions"
+                value={teacherName}
+                onChange={(e) => setTeacherName(e.target.value)}
+                placeholder="e.g. Sr. Martha Alem"
+                maxLength={80}
+                required
+                className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
+              />
+              <datalist id="ttTeacherSuggestions">
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ttGradeInput"
+                className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
+              >
+                Grade
+              </label>
+              <input
+                id="ttGradeInput"
+                type="text"
+                list="ttGradeSuggestions"
+                value={gradeInput}
+                onChange={(e) => setGradeInput(e.target.value)}
+                placeholder="e.g. Grade 10"
                 maxLength={40}
                 required
                 className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
               />
+              <datalist id="ttGradeSuggestions">
+                {gradeSuggestions.map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
             </div>
 
-            {currentUser.role === 'teacher' && classOptions.length > 0 ? (
-              <div>
-                <label
-                  htmlFor="ttClassSelect"
-                  className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
-                >
-                  Assigned class
-                </label>
-                <select
-                  id="ttClassSelect"
-                  value={`${gradeInput.trim().toLowerCase()}::${sectionInput
-                    .trim()
-                    .toLowerCase()}`}
-                  onChange={(e) => {
-                    const found = classOptions.find((c) => c.key === e.target.value);
-                    if (found) {
-                      setGradeInput(found.grade);
-                      setSectionInput(found.section);
-                    }
-                  }}
-                  className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3 bg-white text-[14px]"
-                >
-                  {classOptions.map((c) => (
-                    <option key={c.key} value={c.key}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <label
-                    htmlFor="ttGradeInput"
-                    className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
-                  >
-                    Grade
-                  </label>
-                  <input
-                    id="ttGradeInput"
-                    type="text"
-                    value={gradeInput}
-                    onChange={(e) => setGradeInput(e.target.value)}
-                    placeholder="e.g. Grade 10"
-                    maxLength={40}
-                    required
-                    className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="ttSectionInput"
-                    className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
-                  >
-                    Section
-                  </label>
-                  <input
-                    id="ttSectionInput"
-                    type="text"
-                    value={sectionInput}
-                    onChange={(e) => setSectionInput(e.target.value)}
-                    placeholder="e.g. St. Joseph"
-                    maxLength={40}
-                    required
-                    className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
-                  />
-                </div>
-              </>
-            )}
+            <div>
+              <label
+                htmlFor="ttSectionInput"
+                className="block mb-1.5 text-[12px] font-bold text-[#152a46]"
+              >
+                Section
+              </label>
+              <input
+                id="ttSectionInput"
+                type="text"
+                list="ttSectionSuggestions"
+                value={sectionInput}
+                onChange={(e) => setSectionInput(e.target.value)}
+                placeholder="e.g. St. Joseph"
+                maxLength={40}
+                required
+                className="w-full h-[44px] border border-[#dce1e7] rounded-lg px-3.5 text-[14px]"
+              />
+              <datalist id="ttSectionSuggestions">
+                {sectionSuggestions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2.5 pt-2">
@@ -462,8 +493,8 @@ export function TimetableSection({
           </h3>
           <p className="m-0 text-[13px] text-[#7a8391]">
             {canEdit
-              ? 'Use Add class period to publish weekly subject schedules for your classes.'
-              : 'Your weekly subject timetable will appear here once published by your teachers.'}
+              ? 'Use Add class period to set weekly subject schedules for each grade and section.'
+              : 'Your weekly subject timetable will appear here once set by the school administrator.'}
           </p>
         </div>
       ) : (

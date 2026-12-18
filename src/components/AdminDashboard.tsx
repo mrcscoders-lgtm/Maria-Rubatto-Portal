@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, Download, Plus, Trash2, Upload } from 'lucide-react';
-import type { PortalUser, TeachingAssignment, UserRole } from '../types/portal';
+import type { PortalUser, TeachingAssignment, TimetableSlot, UserRole } from '../types/portal';
+import { TimetableSection } from './TimetableSection';
 import { parseJsonSafe } from '../utils/api';
 
 interface AdminDashboardProps {
   token: string;
   currentUser: PortalUser;
+  adminView?: 'accounts' | 'timetable';
 }
 
 const EMPTY_ASSIGNMENT: TeachingAssignment = { grade: '', section: '' };
@@ -28,8 +30,13 @@ function formatUserClassSummary(user: PortalUser): string {
   return '—';
 }
 
-export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
+export function AdminDashboard({
+  token,
+  currentUser,
+  adminView = 'accounts',
+}: AdminDashboardProps) {
   const [users, setUsers] = useState<PortalUser[]>([]);
+  const [timetable, setTimetable] = useState<TimetableSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
@@ -84,9 +91,26 @@ export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
     }
   }, [token]);
 
+  const loadTimetable = useCallback(async () => {
+    try {
+      const response = await fetch('/api/timetable', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await parseJsonSafe<{ timetable?: TimetableSlot[]; error?: string }>(
+        response
+      );
+      if (response.ok && Array.isArray(data.timetable)) {
+        setTimetable(data.timetable);
+      }
+    } catch {
+      // Keep existing timetable on transient error
+    }
+  }, [token]);
+
   useEffect(() => {
     loadUsers();
-  }, [loadUsers]);
+    loadTimetable();
+  }, [loadTimetable, loadUsers]);
 
   function openAddModal() {
     setEditingUserId(null);
@@ -252,8 +276,43 @@ export function AdminDashboard({ token, currentUser }: AdminDashboardProps) {
     }
   }
 
+  const teachers = useMemo(
+    () => users.filter((u) => u.role === 'teacher'),
+    [users]
+  );
+
+  const knownClasses = useMemo(() => {
+    const classes: TeachingAssignment[] = [];
+    for (const u of users) {
+      if (u.role === 'student' && u.grade && u.section) {
+        classes.push({ grade: u.grade, section: u.section });
+      }
+      if (u.role === 'teacher' && u.teachingAssignments) {
+        for (const a of u.teachingAssignments) {
+          if (a.grade && a.section) {
+            classes.push({ grade: a.grade, section: a.section });
+          }
+        }
+      }
+    }
+    return classes;
+  }, [users]);
+
   const filteredUsers =
     roleFilter === 'all' ? users : users.filter((user) => user.role === roleFilter);
+
+  if (adminView === 'timetable') {
+    return (
+      <TimetableSection
+        token={token}
+        currentUser={currentUser}
+        timetable={timetable}
+        teachers={teachers}
+        knownClasses={knownClasses}
+        onRefresh={loadTimetable}
+      />
+    );
+  }
 
   return (
     <div>

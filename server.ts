@@ -2236,16 +2236,50 @@ app.post(
   })
 );
 
-// Teacher or Admin: add a weekly class timetable slot
-app.post(
+// Authenticated: fetch weekly timetable scoped to user role
+app.get(
   '/api/timetable',
   requireAuth,
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const authUser = req.authUser;
-    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
-      res.status(403).json({ error: 'Only teachers or administrators can update timetables.' });
-      return;
+    const authUser = req.authUser!;
+    const store = await ensureStore();
+    const allSlots = store.academic.timetable ?? [];
+
+    let timetable: TimetableSlot[];
+    if (authUser.role === 'admin') {
+      timetable = sortTimetable(allSlots);
+    } else if (authUser.role === 'teacher') {
+      const assignments = authUser.teachingAssignments ?? [];
+      timetable = sortTimetable(
+        allSlots.filter((slot) =>
+          assignments.some(
+            (a) =>
+              normalizeClassKey(a.grade, a.section) ===
+              normalizeClassKey(slot.grade, slot.section)
+          )
+        )
+      );
+    } else {
+      timetable = sortTimetable(
+        allSlots.filter(
+          (slot) =>
+            normalizeClassKey(slot.grade, slot.section) ===
+            normalizeClassKey(authUser.grade ?? '', authUser.section ?? '')
+        )
+      );
     }
+
+    res.json({ timetable });
+  })
+);
+
+// Admin only: add a weekly class timetable slot
+app.post(
+  '/api/timetable',
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const authUser = req.authUser!;
 
     const dayOfWeek = typeof req.body?.dayOfWeek === 'string' ? req.body.dayOfWeek.trim() : '';
     const startTime = typeof req.body?.startTime === 'string' ? req.body.startTime.trim() : '';
@@ -2257,7 +2291,7 @@ app.post(
     const teacherName =
       typeof req.body?.teacherName === 'string' && req.body.teacherName.trim()
         ? req.body.teacherName.trim().slice(0, 80)
-        : authUser.name;
+        : 'Assigned Teacher';
 
     if (!WEEKDAY_ORDER[dayOfWeek as WeekdayName]) {
       res.status(400).json({ error: 'Please select a weekday between Monday and Friday.' });
@@ -2280,16 +2314,6 @@ app.post(
       return;
     }
 
-    if (authUser.role === 'teacher') {
-      const allowed = (authUser.teachingAssignments ?? []).some(
-        (a) => normalizeClassKey(a.grade, a.section) === normalizeClassKey(grade, section)
-      );
-      if (!allowed) {
-        res.status(403).json({ error: `You are not assigned to ${grade} · Section ${section}.` });
-        return;
-      }
-    }
-
     const store = await ensureStore();
     const slot: TimetableSlot = {
       id: crypto.randomUUID(),
@@ -2310,32 +2334,17 @@ app.post(
   })
 );
 
-// Teacher or Admin: delete a timetable slot
+// Admin only: delete a timetable slot
 app.delete(
   '/api/timetable/:id',
   requireAuth,
+  requireAdmin,
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const authUser = req.authUser;
-    if (!authUser || (authUser.role !== 'teacher' && authUser.role !== 'admin')) {
-      res.status(403).json({ error: 'Only teachers or administrators can modify timetables.' });
-      return;
-    }
-
     const store = await ensureStore();
     const slot = (store.academic.timetable ?? []).find((s) => s.id === req.params.id);
     if (!slot) {
       res.status(404).json({ error: 'Timetable entry not found.' });
       return;
-    }
-    if (authUser.role === 'teacher') {
-      const allowed = (authUser.teachingAssignments ?? []).some(
-        (a) =>
-          normalizeClassKey(a.grade, a.section) === normalizeClassKey(slot.grade, slot.section)
-      );
-      if (!allowed) {
-        res.status(403).json({ error: 'You are not assigned to this class timetable.' });
-        return;
-      }
     }
 
     store.academic.timetable = (store.academic.timetable ?? []).filter(

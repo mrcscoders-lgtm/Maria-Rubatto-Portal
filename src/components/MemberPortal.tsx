@@ -492,7 +492,7 @@ export function MemberPortal({
           {
             section: 'timetable',
             title: 'Class Timetable',
-            description: 'View and manage weekly Monday–Friday subject schedules.',
+            description: 'View weekly Monday–Friday subject schedules set by the school administrator.',
             meta: academic
               ? `${academic.timetable?.length ?? 0} scheduled periods`
               : 'Weekly schedule',

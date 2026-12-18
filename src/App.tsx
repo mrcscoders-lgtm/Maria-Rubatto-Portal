@@ -25,6 +25,7 @@ export default function App() {
   const [adminManagedBySecret, setAdminManagedBySecret] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [activeSection, setActiveSection] = useState<MemberSection>('dashboard');
+  const [adminView, setAdminView] = useState<'accounts' | 'timetable'>('accounts');
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -76,6 +77,7 @@ export default function App() {
     setCurrentUser(user);
     setNeedsAdminSetup(false);
     setActiveSection('dashboard');
+    setAdminView('accounts');
   }
 
   async function handleLogout() {
@@ -139,7 +141,9 @@ export default function App() {
 
   const dashboardTitle =
     currentUser.role === 'admin'
-      ? 'Account Management'
+      ? adminView === 'timetable'
+        ? 'Class Timetables'
+        : 'Account Management'
       : sectionTitles[activeSection];
 
   return (
@@ -152,12 +156,30 @@ export default function App() {
 
         <nav className="flex flex-col gap-1.5" aria-label="Portal Navigation">
           {currentUser.role === 'admin' ? (
-            <button
-              type="button"
-              className="text-left p-3 rounded-[7px] border-0 bg-[#d6ad32] text-[#152a46] font-bold text-[14px] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Dashboard
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setAdminView('accounts')}
+                className={`text-left p-3 rounded-[7px] border-0 text-[14px] cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  adminView === 'accounts'
+                    ? 'bg-[#d6ad32] text-[#152a46] font-bold'
+                    : 'bg-transparent text-white/75 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                Account Management
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminView('timetable')}
+                className={`text-left p-3 rounded-[7px] border-0 text-[14px] cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  adminView === 'timetable'
+                    ? 'bg-[#d6ad32] text-[#152a46] font-bold'
+                    : 'bg-transparent text-white/75 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                Class Timetables
+              </button>
+            </>
           ) : (
             navItems.map((item) => {
               const isActive = activeSection === item.id;
@@ -196,7 +218,32 @@ export default function App() {
           </button>
         </div>
 
-        {currentUser.role !== 'admin' && (
+        {currentUser.role === 'admin' ? (
+          <div className="no-print flex min-[851px]:hidden items-center gap-1.5 overflow-x-auto pb-3 mb-4">
+            <button
+              type="button"
+              onClick={() => setAdminView('accounts')}
+              className={`px-3 py-1.5 rounded-md border text-[13px] whitespace-nowrap shrink-0 cursor-pointer ${
+                adminView === 'accounts'
+                  ? 'bg-[#d6ad32] border-[#d6ad32] text-[#152a46] font-bold'
+                  : 'bg-white border-[#dce1e7] text-[#243044]'
+              }`}
+            >
+              Account Management
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminView('timetable')}
+              className={`px-3 py-1.5 rounded-md border text-[13px] whitespace-nowrap shrink-0 cursor-pointer ${
+                adminView === 'timetable'
+                  ? 'bg-[#d6ad32] border-[#d6ad32] text-[#152a46] font-bold'
+                  : 'bg-white border-[#dce1e7] text-[#243044]'
+              }`}
+            >
+              Class Timetables
+            </button>
+          </div>
+        ) : (
           <div className="no-print flex min-[851px]:hidden items-center gap-1.5 overflow-x-auto pb-3 mb-4">
             {navItems.map((item) => (
               <button
@@ -239,7 +286,11 @@ export default function App() {
         </header>
 
         {currentUser.role === 'admin' ? (
-          <AdminDashboard token={token} currentUser={currentUser} />
+          <AdminDashboard
+            token={token}
+            currentUser={currentUser}
+            adminView={adminView}
+          />
         ) : (
           <MemberPortal
             token={token}

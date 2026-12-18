@@ -1,0 +1,6 @@
+{
+  "name": "MRCS Portal",
+  "description": "Maria Rubatto Catholic School Portal for administrators, teachers, and students.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

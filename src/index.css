@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --navy: #1d3557;
+    --navy-dark: #152a46;
+    --gold: #d6ad32;
+    --gold-light: #f2cf58;
+    --gold-dark: #a87b10;
+    --cream: #f7f5ef;
+    --text: #243044;
+    --muted: #7a8391;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background: #f7f8fa;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-serif-heritage {
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+}
+
+.login-backdrop {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(214, 173, 50, 0.16), transparent 20rem),
+    linear-gradient(135deg, #f4f1e8 0%, #edf2f5 100%);
+}
+
+.brand-gold-panel {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.18), transparent 42%),
+    linear-gradient(135deg, #f2cf58 0%, #d6ad32 58%, #a87b10 100%);
+}
+
+.gold-cta {
+  background: linear-gradient(135deg, #f2cf58, #d6ad32);
+  box-shadow: 0 12px 24px rgba(168, 123, 16, 0.18);
+}
+
+.gold-cta:hover:not(:disabled) {
+  background: linear-gradient(135deg, #d6ad32, #a87b10);
+}
